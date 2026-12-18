@@ -1,0 +1,129 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ml_integration_hub}
+      POSTGRES_USER: ${POSTGRES_USER:-mlhub}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mlhub-local-only}
+    ports:
+      - "55432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mlhub} -d ${POSTGRES_DB:-ml_integration_hub}"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-mlhub}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-mlhub-local-only}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+      - "15692:15692"
+    command: ["sh", "-c", "rabbitmq-plugins enable rabbitmq_prometheus && exec rabbitmq-server"]
+    volumes:
+      - rabbitmq_data_313:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  api:
+    build: .
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-mlhub}:${POSTGRES_PASSWORD:-mlhub-local-only}@db:5432/${POSTGRES_DB:-ml_integration_hub}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-mlhub}:${RABBITMQ_PASSWORD:-mlhub-local-only}@rabbitmq:5672//
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=2)"
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  worker:
+    build: .
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-mlhub}:${POSTGRES_PASSWORD:-mlhub-local-only}@db:5432/${POSTGRES_DB:-ml_integration_hub}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-mlhub}:${RABBITMQ_PASSWORD:-mlhub-local-only}@rabbitmq:5672//
+    command: ["celery", "-A", "ml_integration_hub.workers.celery_app:celery_app", "worker", "--loglevel=INFO", "--concurrency=2"]
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  publisher:
+    build: .
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-mlhub}:${POSTGRES_PASSWORD:-mlhub-local-only}@db:5432/${POSTGRES_DB:-ml_integration_hub}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-mlhub}:${RABBITMQ_PASSWORD:-mlhub-local-only}@rabbitmq:5672//
+    command: ["python", "-m", "ml_integration_hub.workers.outbox_publisher"]
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=15d
+    ports:
+      - "127.0.0.1:9092:9090"
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+    depends_on:
+      api:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:12.1.1
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-change-me-local-only}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "127.0.0.1:3032:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./observability/grafana/datasource.yml:/etc/grafana/provisioning/datasources/datasource.yml:ro
+      - ./observability/grafana/dashboard-provider.yml:/etc/grafana/provisioning/dashboards/provider.yml:ro
+      - ./observability/grafana/ml-integration-hub.json:/var/lib/grafana/dashboards/ml-integration-hub.json:ro
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  rabbitmq_data_313:
+  grafana_data:

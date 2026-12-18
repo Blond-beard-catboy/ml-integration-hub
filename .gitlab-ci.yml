@@ -1,0 +1,97 @@
+stages:
+  - test
+
+variables:
+  POSTGRES_DB: ml_integration_hub
+  POSTGRES_USER: mlhub
+  POSTGRES_PASSWORD: mlhub-ci-password
+  DATABASE_URL: postgresql+asyncpg://mlhub:mlhub-ci-password@postgres:5432/ml_integration_hub
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+
+cache:
+  paths:
+    - .cache/pip/
+
+test-and-lint:
+  stage: test
+  image: python:3.12-slim
+  services:
+    - name: postgres:17-alpine
+      alias: postgres
+  before_script:
+    - python -m pip install --upgrade pip
+    - python -m pip install -e ".[dev]"
+    - |
+      python - <<'PY'
+      import asyncio
+      import os
+      import asyncpg
+
+      async def wait_for_postgres():
+          for attempt in range(30):
+              try:
+                  connection = await asyncpg.connect(os.environ["DATABASE_URL"].replace(
+                      "postgresql+asyncpg://", "postgresql://"
+                  ))
+                  await connection.close()
+                  return
+              except Exception:
+                  await asyncio.sleep(2)
+          raise RuntimeError("PostgreSQL did not become ready")
+
+      asyncio.run(wait_for_postgres())
+      PY
+  script:
+    - alembic upgrade head
+    - pytest -q
+    - ruff check .
+    - ruff format --check .
+    - |
+      python - <<'PY'
+      import json
+      from pathlib import Path
+
+      import yaml
+
+      yaml_files = [
+          Path("compose.yaml"),
+          Path("deploy/kubernetes/kustomization.yaml"),
+          Path("deploy/kubernetes/namespace.yaml"),
+          Path("deploy/kubernetes/resources.yaml"),
+          Path("observability/prometheus/prometheus.yml"),
+          Path("observability/prometheus/alerts.yml"),
+          Path("observability/grafana/datasource.yml"),
+          Path("observability/grafana/dashboard-provider.yml"),
+      ]
+      for path in yaml_files:
+          list(yaml.safe_load_all(path.read_text()))
+
+      resources = list(yaml.safe_load_all(Path("deploy/kubernetes/resources.yaml").read_text()))
+      assert not any(item and item.get("kind") == "Secret" for item in resources), (
+          "Do not commit Kubernetes Secret manifests"
+      )
+      config_map = next(
+          item for item in resources
+          if item and item.get("kind") == "ConfigMap"
+          and item["metadata"]["name"] == "prometheus-config"
+      )
+      yaml.safe_load(config_map["data"]["prometheus.yml"])
+      yaml.safe_load(config_map["data"]["rules.yml"])
+
+      dashboard = json.loads(
+          Path("observability/grafana/ml-integration-hub.json").read_text()
+      )
+      embedded_dashboard = next(
+          item for item in resources
+          if item and item.get("kind") == "ConfigMap"
+          and item["metadata"]["name"] == "grafana-dashboard"
+      )
+      embedded_dashboard_json = json.loads(
+          embedded_dashboard["data"]["ml-integration-hub.json"]
+      )
+      assert dashboard["uid"] == "ml-integration-hub"
+      assert embedded_dashboard_json == dashboard, (
+          "Compose and Kubernetes Grafana dashboards must stay in sync"
+      )
+      print("Deployment YAML and Grafana dashboards are valid.")
+      PY

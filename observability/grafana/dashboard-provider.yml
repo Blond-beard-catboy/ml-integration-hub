@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: ML Integration Hub
+    orgId: 1
+    folder: ML Integration Hub
+    type: file
+    disableDeletion: true
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards
