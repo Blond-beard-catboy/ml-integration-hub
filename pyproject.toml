@@ -19,9 +19,15 @@ dependencies = [
   "click>=8.1.2,<8.3",
   "celery>=5.5.3,<5.6",
   "prometheus-client>=0.21,<1.0",
+  "Pillow>=11.3,<13",
+  "python-multipart>=0.0.20,<1",
 ]
 
 [project.optional-dependencies]
+cv = [
+  "torch==2.10.0",
+  "torchvision==0.25.0",
+]
 dev = [
   "aiosqlite>=0.20,<1.0",
   "httpx>=0.28,<1.0",

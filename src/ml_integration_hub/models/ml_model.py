@@ -12,13 +12,15 @@ class MLModel(Base):
     __tablename__ = "ml_models"
     __table_args__ = (
         UniqueConstraint("name", "version", name="uq_ml_models_name_version"),
+        UniqueConstraint("model_key", name="uq_ml_models_model_key"),
         CheckConstraint(
-            "adapter_type IN ('http', 'demo_cv')",
+            "adapter_type IN ('http', 'demo_cv', 'ssdlite')",
             name="adapter_type_supported",
         ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    model_key: Mapped[str] = mapped_column(String(63), nullable=False)
     name: Mapped[str] = mapped_column(String(63), nullable=False, index=True)
     version: Mapped[str] = mapped_column(String(40), nullable=False)
     task_type: Mapped[str] = mapped_column(String(100), nullable=False)

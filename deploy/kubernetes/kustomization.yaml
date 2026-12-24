@@ -4,3 +4,17 @@ namespace: ml-integration-hub
 resources:
   - namespace.yaml
   - resources.yaml
+  - uploads.yaml
+  - logging.yaml
+configMapGenerator:
+  - name: loki-config
+    files:
+      - config.yaml=loki-config.yaml
+  - name: alloy-config
+    files:
+      - config.alloy=alloy-config.alloy
+  - name: grafana-logs-dashboard
+    files:
+      - mlhub-logs.json
+generatorOptions:
+  disableNameSuffixHash: true

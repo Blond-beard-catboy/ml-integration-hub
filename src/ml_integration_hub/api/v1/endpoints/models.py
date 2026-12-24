@@ -29,7 +29,7 @@ async def register_model(
     except DuplicateModelError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Модель с таким именем и версией уже зарегистрирована",
+            detail="Имя и версия модели или model_key уже используются",
         ) from exc
     return ModelRead.model_validate(model)
 

@@ -1,6 +1,8 @@
 from celery import Celery
+from celery.signals import setup_logging
 
 from ml_integration_hub.core.config import get_settings
+from ml_integration_hub.core.logging import configure_logging
 
 settings = get_settings()
 celery_app = Celery(
@@ -19,3 +21,9 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     broker_connection_retry_on_startup=True,
 )
+
+
+@setup_logging.connect
+def configure_worker_logging(**kwargs) -> None:
+    """Use the same JSON formatter for Celery bootstrap, tasks and shutdown logs."""
+    configure_logging(settings.log_level)

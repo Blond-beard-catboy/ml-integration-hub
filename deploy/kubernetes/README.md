@@ -1,48 +1,65 @@
-# Kubernetes deployment
+# Kubernetes / Minikube
 
-Подготовлен Kustomize-набор для Minikube (Docker driver) и локальной self-managed среды.
-
-## Состав
-
-- PostgreSQL 17 и RabbitMQ 3.13 с PVC.
-- FastAPI, Celery worker, outbox publisher.
-- Startup/liveness/readiness probes, requests/limits, Secret и ConfigMap.
-- Prometheus с alert rules, scrape API и метрик RabbitMQ.
-- Grafana с provisioned Prometheus datasource и dashboard.
-
-## Развёртывание в Minikube
-
-Из корня репозитория запусти:
+Запуск из корня проекта:
 
 ```bash
 bash scripts/deploy-k8s.sh
+kubectl -n ml-integration-hub get pods
 ```
 
-Скрипт при необходимости запускает Minikube, создаёт namespace, генерирует случайные пароли в Kubernetes Secret (не записывает их в Git), собирает и загружает application image и образы инфраструктуры, применяет Kustomize и ждёт все Deployment.
+Скрипт собирает API/publisher image `ml-integration-hub:local` и CV-worker image `ml-integration-hub-cv:local`, загружает оба в Minikube и применяет Kustomize resources. CV worker содержит PyTorch CPU, Torchvision и скачанные COCO_V1 weights модели SSDLite. Первый build требует доступа к PyTorch CPU package index и хранилищу pretrained weights.
 
-Для уже запущенного кластера с доступным образом можно вручную применить `kubectl apply -k deploy/kubernetes`; перед этим необходимо создать Secret `mlhub-secrets` в namespace `ml-integration-hub` с ключами `POSTGRES_USER`, `POSTGRES_PASSWORD`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD`, `GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD`.
+API и worker монтируют общий PVC `image-uploads` в `/app/data/uploads`. Loki сохраняет логи в PVC `loki-data`; Alloy сохраняет позиции/состояние в `alloy-data`. Для single-node Minikube это работает с ReadWriteOnce storage.
 
-## Доступ
+## Доступ к сервисам
 
-Выполни команды в отдельных терминалах:
+Один раз установите пользовательский systemd-сервис, который держит Swagger и Grafana доступными на localhost без открытых терминалов:
 
 ```bash
-kubectl -n ml-integration-hub port-forward svc/api 8001:8000
-kubectl -n ml-integration-hub port-forward svc/prometheus 9093:9090
-kubectl -n ml-integration-hub port-forward svc/grafana 3033:3000
+bash scripts/install-port-forward-service.sh
 ```
 
-- API / Swagger: http://127.0.0.1:8001/docs
-- Метрики: http://127.0.0.1:8001/metrics
-- Prometheus: http://127.0.0.1:9093
-- Grafana: http://127.0.0.1:3033 (admin; пароль выдаёт deploy-скрипт через kubectl-команду)
+Сервис автоматически запускает профиль Minikube, если он остановлен, ждёт готовности API и Grafana и поднимает локальные туннели. systemd перезапускает туннели при их завершении.
 
-Получить пароль Grafana:
+- Swagger: http://127.0.0.1:8001/docs
+- Grafana: http://127.0.0.1:3033
+
+Управление:
 
 ```bash
-kubectl -n ml-integration-hub get secret mlhub-secrets -o jsonpath='{.data.GRAFANA_ADMIN_PASSWORD}' | base64 -d
+systemctl --user status mlhub-port-forwards
+systemctl --user restart mlhub-port-forwards
+systemctl --user stop mlhub-port-forwards
 ```
 
-## Ограничения
+Grafana использует Prometheus и Loki data sources и dashboard **ML Integration Hub — Logs**. Alloy читает логи Pod через Kubernetes API с RBAC только на чтение pods и pods/log. Loki retention — 7 дней.
 
-Это single-node/demo baseline, а не production-кластер: нет Ingress/TLS, NetworkPolicy, внешнего secret manager, HA PostgreSQL/RabbitMQ, backup/restore и autoscaling. API оставлен в одной реплике, поскольку текущая схема применяет Alembic при запуске API; для горизонтального масштабирования сначала вынеси миграции в отдельный контролируемый Job. Для production вынеси БД и брокер в управляемые HA-сервисы.
+Получить логин и пароль Grafana:
+
+```bash
+kubectl -n ml-integration-hub get secret mlhub-secrets \
+  -o jsonpath='{.data.GRAFANA_ADMIN_USER}' | base64 -d; echo
+kubectl -n ml-integration-hub get secret mlhub-secrets \
+  -o jsonpath='{.data.GRAFANA_ADMIN_PASSWORD}' | base64 -d; echo
+```
+
+## Реальный SSDLite smoke test
+
+После запуска стенда:
+
+```bash
+IMAGE_PATH=/path/to/image.jpg BASE_URL=http://127.0.0.1:8001 ./scripts/smoke-cv-test.sh
+```
+
+Проверка создаст SSDLite model, отправит изображение multipart-запросом, дождётся Celery worker и убедится, что результат создан настоящей Torchvision-моделью (`simulated=false`).
+
+## Диагностика
+
+```bash
+kubectl -n ml-integration-hub get pods
+kubectl -n ml-integration-hub logs deployment/api
+kubectl -n ml-integration-hub logs deployment/worker
+kubectl -n ml-integration-hub logs deployment/publisher
+kubectl -n ml-integration-hub logs deployment/alloy
+kubectl -n ml-integration-hub logs deployment/loki
+```

@@ -1,3 +1,5 @@
+import re
+
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,7 +12,11 @@ class ModelRepository:
         self.session = session
 
     async def create(self, payload: ModelCreate) -> MLModel:
+        generated_key = re.sub(
+            r"[^a-z0-9._-]+", "-", f"{payload.name[:40]}-{payload.version}".lower()
+        )[:63].strip("-")
         model = MLModel(
+            model_key=payload.model_key or generated_key,
             name=payload.name,
             version=payload.version,
             task_type=payload.task_type,
@@ -25,6 +31,10 @@ class ModelRepository:
 
     async def get(self, model_id) -> MLModel | None:
         return await self.session.get(MLModel, model_id)
+
+    async def get_by_key(self, model_key: str) -> MLModel | None:
+        query = select(MLModel).where(MLModel.model_key == model_key)
+        return await self.session.scalar(query)
 
     async def list(self, limit: int, offset: int) -> tuple[list[MLModel], int]:
         items_query = (

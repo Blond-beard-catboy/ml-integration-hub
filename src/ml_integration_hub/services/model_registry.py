@@ -28,5 +28,8 @@ class ModelRegistryService:
     async def get(self, model_id) -> MLModel | None:
         return await self.repository.get(model_id)
 
+    async def get_by_key(self, model_key: str) -> MLModel | None:
+        return await self.repository.get_by_key(model_key)
+
     async def list(self, limit: int, offset: int) -> tuple[list[MLModel], int]:
         return await self.repository.list(limit=limit, offset=offset)

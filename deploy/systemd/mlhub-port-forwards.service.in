@@ -1,0 +1,20 @@
+[Unit]
+Description=ML Integration Hub Kubernetes port forwards
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=@PROJECT_ROOT@
+Environment=HOME=@HOME@
+Environment=KUBECONFIG=@HOME@/.kube/config
+Environment=PATH=/snap/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/bin
+ExecStart=@PROJECT_ROOT@/scripts/port-forward-k8s.sh
+Restart=always
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target

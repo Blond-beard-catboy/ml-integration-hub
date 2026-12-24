@@ -32,6 +32,7 @@ class InferenceTask(Base):
     )
     status: Mapped[str] = mapped_column(String(20), nullable=False, default=TaskStatus.QUEUED.value)
     idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    correlation_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     input_data: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     result: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     error_message: Mapped[str | None] = mapped_column(String(2000), nullable=True)

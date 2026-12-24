@@ -36,14 +36,19 @@ services:
     restart: unless-stopped
 
   api:
-    build: .
+    build:
+      context: .
+      target: base
     env_file:
       - .env
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-mlhub}:${POSTGRES_PASSWORD:-mlhub-local-only}@db:5432/${POSTGRES_DB:-ml_integration_hub}
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-mlhub}:${RABBITMQ_PASSWORD:-mlhub-local-only}@rabbitmq:5672//
+      UPLOADS_DIR: /app/data/uploads
     ports:
       - "8000:8000"
+    volumes:
+      - uploads_data:/app/data/uploads
     depends_on:
       db:
         condition: service_healthy
@@ -60,13 +65,18 @@ services:
     restart: unless-stopped
 
   worker:
-    build: .
+    build:
+      context: .
+      target: cv-worker
     env_file:
       - .env
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-mlhub}:${POSTGRES_PASSWORD:-mlhub-local-only}@db:5432/${POSTGRES_DB:-ml_integration_hub}
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-mlhub}:${RABBITMQ_PASSWORD:-mlhub-local-only}@rabbitmq:5672//
-    command: ["celery", "-A", "ml_integration_hub.workers.celery_app:celery_app", "worker", "--loglevel=INFO", "--concurrency=2"]
+      UPLOADS_DIR: /app/data/uploads
+    volumes:
+      - uploads_data:/app/data/uploads
+    command: ["celery", "-A", "ml_integration_hub.workers.celery_app:celery_app", "worker", "--loglevel=INFO", "--concurrency=1"]
     depends_on:
       db:
         condition: service_healthy
@@ -75,7 +85,9 @@ services:
     restart: unless-stopped
 
   publisher:
-    build: .
+    build:
+      context: .
+      target: base
     env_file:
       - .env
     environment:
@@ -106,6 +118,37 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  loki:
+    image: grafana/loki:3.7.11
+    command: ["-config.file=/etc/loki/config.yaml"]
+    ports:
+      - "127.0.0.1:3101:3100"
+    volumes:
+      - ./observability/loki/loki-config.yaml:/etc/loki/config.yaml:ro
+      - loki_data:/loki
+    healthcheck:
+      test: ["CMD", "/usr/bin/loki", "-version"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  alloy:
+    image: grafana/alloy:v1.23.0
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./observability/alloy/config.docker.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloy_data:/var/lib/alloy/data
+    depends_on:
+      loki:
+        condition: service_started
+    restart: unless-stopped
+
   grafana:
     image: grafana/grafana:12.1.1
     environment:
@@ -119,11 +162,16 @@ services:
       - ./observability/grafana/datasource.yml:/etc/grafana/provisioning/datasources/datasource.yml:ro
       - ./observability/grafana/dashboard-provider.yml:/etc/grafana/provisioning/dashboards/provider.yml:ro
       - ./observability/grafana/ml-integration-hub.json:/var/lib/grafana/dashboards/ml-integration-hub.json:ro
+      - ./observability/grafana/mlhub-logs.json:/var/lib/grafana/dashboards/mlhub-logs.json:ro
     depends_on:
       - prometheus
+      - loki
     restart: unless-stopped
 
 volumes:
   postgres_data:
   rabbitmq_data_313:
+  uploads_data:
+  loki_data:
+  alloy_data:
   grafana_data:
